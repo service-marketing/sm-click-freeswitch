@@ -94,6 +94,20 @@ jobs:
         run: terraform apply -input=false -auto-approve tfplan
         working-directory: ./infra
 
+      # Parâmetro recém-criado nasce "none": aponta para a imagem mais recente já publicada no ECR
+      - name: Seed image tag parameter
+        run: |
+          PARAM=/sm-click-freeswitch/prd/image-tag
+          CURRENT=$(aws ssm get-parameter --name "$PARAM" --query Parameter.Value --output text)
+          if [ "$CURRENT" = "none" ]; then
+            LATEST=$(aws ecr describe-images --repository-name "$TF_VAR_repository_name" --filter tagStatus=TAGGED \
+              --query 'sort_by(imageDetails,&imagePushedAt)[-1].imageTags[0]' --output text)
+            if [ -n "$LATEST" ] && [ "$LATEST" != "None" ]; then
+              aws ssm put-parameter --name "$PARAM" --value "$LATEST" --type String --overwrite
+              echo "Tag inicial: $LATEST"
+            fi
+          fi
+
   push-to-ecr:
     needs: [build-image, deploy-infra]
     runs-on: ubuntu-latest
@@ -131,3 +145,9 @@ jobs:
         run: |
           docker push \
             $AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPOSITORY:$IMAGE_TAG
+
+      # O build do sm-click-sip-server usa esta tag como imagem base, sem variável no GitHub
+      - name: Publish image tag to SSM
+        run: |
+          aws ssm put-parameter --name /sm-click-freeswitch/prd/image-tag \
+            --value "$IMAGE_TAG" --type String --overwrite
