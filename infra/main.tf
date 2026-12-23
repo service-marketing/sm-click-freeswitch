@@ -75,3 +75,16 @@ resource "aws_ecr_lifecycle_policy" "freeswitch" {
     ]
   })
 }
+
+# Última tag publicada; o build do sm-click-sip-server lê daqui a imagem base
+resource "aws_ssm_parameter" "image_tag" {
+  name        = "/sm-click-freeswitch/${var.environment}/image-tag"
+  description = "Tag da imagem do sm-click-freeswitch publicada por último no ECR"
+  type        = "String"
+  value       = "none"
+
+  # A pipeline grava a tag a cada push; o Terraform só cria o parâmetro
+  lifecycle {
+    ignore_changes = [value]
+  }
+}
