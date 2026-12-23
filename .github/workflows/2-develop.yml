@@ -159,8 +159,53 @@ jobs:
           path: image.tar
           retention-days: 1
 
+  deploy-infra:
+    needs: validate-if-have-to-run
+    runs-on: ubuntu-latest
+    env:
+      TF_VAR_repository_name: ${{ secrets.ECR_REPOSITORY }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: infra
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ env.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ env.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Terraform Init
+        run: terraform init -input=false -backend-config="bucket=sm-click-terraform-state-dev"
+        working-directory: ./infra
+
+      # Repositório criado à mão antes do Terraform entra no state em vez de falhar com "já existe"
+      - name: Adopt existing ECR repository
+        run: |
+          if ! terraform state list | grep -qx 'aws_ecr_repository.freeswitch' \
+            && aws ecr describe-repositories --repository-names "$TF_VAR_repository_name" >/dev/null 2>&1; then
+            terraform import -input=false -var-file=environments/dev.tfvars aws_ecr_repository.freeswitch "$TF_VAR_repository_name"
+          fi
+        working-directory: ./infra
+
+      - name: Terraform Plan
+        run: terraform plan -input=false -var-file=environments/dev.tfvars -out=tfplan
+        working-directory: ./infra
+
+      - name: Terraform Apply
+        run: terraform apply -input=false -auto-approve tfplan
+        working-directory: ./infra
+
   push-to-ecr:
-    needs: [generate-new-version, build-image]
+    needs: [generate-new-version, build-image, deploy-infra]
     runs-on: ubuntu-latest
     env:
       IMAGE_TAG: ${{ needs.generate-new-version.outputs.new_version }}
